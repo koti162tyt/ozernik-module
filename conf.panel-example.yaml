@@ -1,0 +1,35 @@
+# Пример добавления бота в conf.yaml панели-раннера (vrng-bot).
+#
+# Пока бот не залит в отдельный репозиторий, его можно подключить локальной
+# папкой через `path` — панель запустит модуль оттуда без клонирования.
+# Когда репозиторий будет готов, замените path на repo.
+
+modules:
+  - key: ozernik
+    # Вариант 1 — из git (после того как репозиторий создан):
+    # repo: https://github.com/koti162tyt/ozernik-fork.git
+    # ref: main
+
+    # Вариант 2 — локальная папка (сейчас):
+    path: "C:/Users/Kotik/Downloads/ozernik-bot-0aaf7e882e9ba28f6b229959b73af6d1388fd430/ozernik-bot-main"
+
+    name: "Ozernik"
+    description: "Discord-бот Озёрники: мост Discord ⇄ Telegram, карма, РСН, статистика."
+    enabled: true
+
+    # Окружение модуля. Значения берутся из env самой панели — токены не нужно
+    # дублировать в файлах репозитория.
+    env:
+      DISCORD_TOKEN_MAIN: "${DISCORD_TOKEN_MAIN}"
+      TELEGRAM_TOKEN_MAIN: "${TELEGRAM_TOKEN_MAIN}"
+      TELEGRAM_TOKEN_REPEATER_1: "${TELEGRAM_TOKEN_REPEATER_1}"
+      TELEGRAM_TOKEN_REPEATER_2: "${TELEGRAM_TOKEN_REPEATER_2}"
+
+      # Под панелью порт занят ею: свой health-сервер не нужен, self-ping
+      # тоже делает панель (conf.yaml → server.self_ping_seconds).
+      OZERNIK_HEALTH_PORT: "off"
+
+      # Режим кодов выхода: 0 = работаем под панелью.
+      # .bot_shutdown завершит модуль с кодом 0 (панель не воскресит),
+      # .bot_restart — с кодом 75 (панель перезапустит).
+      OZERNIK_STANDALONE: "0"
