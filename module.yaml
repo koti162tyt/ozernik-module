@@ -11,6 +11,11 @@
 name: "Ozernik"
 description: "Discord-бот Озёрники с мостом Discord ⇄ Telegram и системой кармы."
 
+# Хранилище бэкапов (collibri-storage) желательно, но не обязательно:
+# без него бэкапы остаются только в Discord и локальной папке backups/.
+recommends:
+  - collibri-storage
+
 # Точка входа — раннер бота, а не сам bot.py: раннер решает, поднимать ли
 # health-сервер и self-ping (под панелью они не нужны, снаружи — нужны).
 entry: app.py
