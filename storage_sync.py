@@ -182,6 +182,18 @@ def startup_restore(root: Path | None = None, wait: float | None = None) -> str 
         log(f"восстановление недоступно: список файлов не получен — {e}")
         return None
 
+    # Если в конфигурации панели хранилища нет вовсе — ждать нечего.
+    try:
+        from link import Link
+
+        peers = {peer.get("key") for peer in Link().peers()}
+        if "collibri-storage" not in peers:
+            log("модуль collibri-storage не объявлен в панели — восстановление пропущено")
+            return None
+    except Exception:  # noqa: BLE001
+        # Панель ещё не ответила — это нормально, переходим к ожиданию.
+        pass
+
     wait = STARTUP_WAIT if wait is None else wait
     deadline = time.monotonic() + wait
     last_error: Exception | None = None
