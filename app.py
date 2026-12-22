@@ -96,6 +96,17 @@ async def run() -> int:
 
     runner = BotRunner()
 
+    # Восстановление баз из внешнего хранилища — до подключения бота:
+    # файлы ложатся на места, пока база ещё не открыта. Срабатывает по
+    # маркеру (/restore_storage) или когда database.db нет (свежий контейнер).
+    # Ошибка хранилища не мешает запуску бота.
+    try:
+        from storage_sync import startup_restore
+
+        startup_restore()
+    except Exception as error:
+        print(f'[app] восстановление из хранилища пропущено: {type(error).__name__}: {error}', flush=True)
+
     exit_code = await runner.run_forever()
 
     print(f'[app] бот завершился, код {exit_code}', flush=True)

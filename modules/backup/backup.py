@@ -14,6 +14,7 @@
 
 import asyncio
 import sqlite3
+import sys
 import tempfile
 import time
 import zipfile
@@ -28,9 +29,54 @@ from config import config
 from utilities import is_admin
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
 BACKUP_DIR = ROOT / "backups"
 BACKUPS_KEPT = 7
 BACKUP_INTERVAL = 24 * 60 * 60  # секунд между автоматическими бэкапами
+
+# Код выхода для перезапуска под панелью (читает runner).
+EXIT_RESTART = 75
+
+
+def upload_to_storage(archive: Path, reason: str = "") -> str:
+    """Выгрузить архив во внешнее хранилище (не бросает исключений)."""
+    try:
+        from storage_sync import upload_archive
+
+        return upload_archive(archive, reason)
+    except Exception as error:  # noqa: BLE001
+        return f"Хранилище недоступно: {type(error).__name__}: {error}"
+
+
+def describe_storage_list() -> str:
+    """Текст со списком архивов в хранилище."""
+    try:
+        from storage_sync import list_archives
+
+        items = list_archives()
+    except Exception as error:  # noqa: BLE001
+        return f"Хранилище недоступно: `{type(error).__name__}: {error}`"
+
+    if not items:
+        return "В хранилище архивов нет."
+
+    lines = [f"Архивы в хранилище ({len(items)}):"]
+    for item in items[-10:]:
+        path = item.get("path") or ""
+        size = int(item.get("size") or 0)
+        name = path.rsplit("/", 1)[-1]
+        lines.append(f"• `{name}` — {size} байт")
+    return "\n".join(lines)
+
+
+def request_restore(name: str | None = None) -> None:
+    """Записать запрос восстановления (сработает при старте)."""
+    from storage_sync import request_restore as _request
+
+    _request(name)
+
 
 MOSCOW_TZ = timezone(timedelta(hours=3))
 
@@ -138,7 +184,12 @@ class Backup(commands.Cog):
         async with self.lock:
             archive = await asyncio.to_thread(make_backup)
             config.BACKUP_LAST_AT = int(time.time())
-            return await self.send_archive(archive, reason)
+            text = await self.send_archive(archive, reason)
+
+            # Дополнительно — во внешнее хранилище (collibri-storage), если
+            # оно есть рядом. Ошибка хранилища не отменяет сам бэкап.
+            upload_text = await asyncio.to_thread(upload_to_storage, archive, reason)
+            return f"{text}\n{upload_text}"
 
     async def send_archive(self, archive: Path, reason: str) -> str:
         channel = self.bot.get_channel(config.BACKUP_CHANNEL_ID or 0)
@@ -220,6 +271,81 @@ class Backup(commands.Cog):
 
         config.BACKUP_CHANNEL_ID = channel.id
         await interaction.response.send_message(f"Бэкапы будут приходить в {channel.mention}.", ephemeral=True)
+
+    # ---------- ВНЕШНЕЕ ХРАНИЛИЩЕ ----------
+
+    @app_commands.command(
+        name="storage_list",
+        description="Список бэкапов во внешнем хранилище.",
+    )
+    @app_commands.guilds(config.GUILD_ID)
+    @app_commands.default_permissions(administrator=True)
+    async def storage_list(self, interaction: discord.Interaction):
+        if not await self.check_admin(interaction):
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        text = await asyncio.to_thread(describe_storage_list)
+        await interaction.followup.send(text, ephemeral=True)
+
+    @app_commands.command(
+        name="restore_storage",
+        description="Восстановить базы из внешнего хранилища и перезапустить бота.",
+    )
+    @app_commands.guilds(config.GUILD_ID)
+    @app_commands.default_permissions(administrator=True)
+    @app_commands.describe(archive="Имя архива; пусто — последний")
+    async def restore_storage(
+        self,
+        interaction: discord.Interaction,
+        archive: str | None = None,
+    ):
+        if not await self.check_admin(interaction):
+            return
+
+        # Без настроенной шины восстановление заведомо не сработает: не
+        # перезапускаем бота впустую, а сразу говорим, чего не хватает.
+        try:
+            from storage_sync import storage_configured
+        except Exception as error:  # noqa: BLE001
+            await interaction.response.send_message(
+                f"Модуль хранилища не подключён: `{type(error).__name__}: {error}`",
+                ephemeral=True,
+            )
+            return
+
+        if not storage_configured():
+            await interaction.response.send_message(
+                "Хранилище не настроено: нет PANEL_URL или PANEL_INTERNAL_TOKEN. "
+                "Запусти Озерник под панелью Collibri рядом с collibri-storage.",
+                ephemeral=True,
+            )
+            return
+
+        # Маркер сработает при следующем старте процесса: файлы лягут на
+        # места до подключения бота к Discord, чтобы база не была открыта.
+        try:
+            request_restore(archive)
+        except OSError as error:
+            await interaction.response.send_message(
+                f"Не удалось записать запрос восстановления: `{error}`",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.send_message(
+            "Запрошено восстановление "
+            + (f"из `{archive}`." if archive else "из последнего архива.")
+            + " Перезапускаюсь — файлы будут разложены при старте.",
+            ephemeral=True,
+        )
+
+        await asyncio.sleep(0.5)
+        self.bot.exit_code = EXIT_RESTART
+        try:
+            await self.bot.close()
+        except Exception as error:  # noqa: BLE001
+            print("[storage] ошибка при остановке бота:", repr(error), flush=True)
 
 
 async def setup(bot):
