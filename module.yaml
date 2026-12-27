@@ -20,6 +20,16 @@ recommends:
 # health-сервер и self-ping (под панелью они не нужны, снаружи — нужны).
 entry: app.py
 
+# Проверки для CI ядра Collibri (и одинаково для GitHub Actions).
+# Команда запускается из корня модуля; код возврата 0 = успех.
+checks:
+  - name: tests
+    run: python -m pytest tests -q
+
+# Зависимости для CI: без playwright и pylottie (они нужны только боту,
+# но не тестам). Полный список — в requirements.txt.
+ci_requirements: requirements-ci.txt
+
 # Окружение модуля. Значения в ${...} подставляет раннер из своего окружения,
 # поэтому токены достаточно держать в env панели, а не в файлах репозитория.
 env:
