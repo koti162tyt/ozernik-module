@@ -244,13 +244,44 @@ class ViewSelectForum(View):
 
                 forum_id = int(self.values[0])
 
-                await select_interaction.followup.send(
-                    'Транспорт Telegram не умеет создавать темы форума. '
-                    'Привязывайте существующие чаты через /bridge_create_strong_link '
-                    'или /bridge_create_announcements_link.',
-                    ephemeral=True,
-                )
-                return
+                success, mess = await self.cog.telegram.check_bots_exist(forum_id)
+
+                if not success:
+                    await select_interaction.followup.send(f'```{mess}```', ephemeral=True)
+                    return
+
+                try:
+                    thread_id = await self.cog.telegram.create_forum_topic(
+                        forum_id, self.channel.name
+                    )
+                except Exception as e:
+                    await select_interaction.followup.send(
+                        f'Не удалось создать тему форума: {e}', ephemeral=True
+                    )
+                    return
+
+                if not thread_id:
+                    await select_interaction.followup.send(
+                        'Транспорт не вернул message_thread_id созданной темы.', ephemeral=True
+                    )
+                    return
+
+                try:
+                    self.cog.db.add_chat_link(
+                        discord_channel_id=self.channel.id,
+                        telegram_chat_id=forum_id,
+                        telegram_topic_id=thread_id
+                    )
+                except sqlite3.IntegrityError:
+                    await select_interaction.followup.send(
+                        'Этот форум-топик уже привязан к Discord-каналу. '
+                        'Удалите старую привязку через `/bridge_list_links` и попробуйте снова.',
+                        ephemeral=True
+                    )
+                    return
+
+                await select_interaction.followup.send(f'Мост в {self.channel.mention} зарегистрирован.')
+                await select_interaction.message.delete(delay=0)
 
             except Exception as _e:
                 try:
@@ -444,11 +475,17 @@ class Bridge(commands.Cog):
     @app_commands.default_permissions(administrator=True)
     async def bridge_create_thread(self, interaction: Interaction, channel: discord.TextChannel):
         try:
+            if not self.telegram.available_forums:
+                await interaction.response.send_message(
+                    'В кэше моста ещё нет Telegram-форумов. Напиши любое сообщение в форум, где '
+                    'есть бот, и повтори команду.',
+                    ephemeral=True)
+                return
+
+            view = ViewSelectForum(cog=self, user=interaction.user, channel=channel)
             await interaction.response.send_message(
-                'Транспорт Telegram (collibri-tg) не умеет создавать темы форума, поэтому '
-                'команда отключена. Создайте тему в Telegram вручную и привяжите её через '
-                '/bridge_create_strong_link.',
-                ephemeral=True)
+                f'Выберите форум в который будет вести канал {channel.mention}. В этом форуме автоматически создастся связанный тред.',
+                view=view)
         except Exception as e:
             func_name = inspect.currentframe().f_code.co_name
             print(f"Error in {func_name}: {e}")
@@ -633,11 +670,13 @@ class Bridge(commands.Cog):
         """
         try:
             client = TransportBridge.get().ds
+            # Сообщения моста отправлены вебхуком, поэтому правим именно его.
             await asyncio.to_thread(
                 client.edit,
                 chat_link.discord_channel_id,
                 discord_message_id,
                 text,
+                webhook=True,
             )
         except Exception as e:
             print(f'edit_webhook_message error: {e}')
@@ -987,12 +1026,39 @@ class SentTgMessage:
         self.caption = None
 
 
-def _reply_id(reply_parameters) -> int | None:
+def _reply_kwargs(reply_parameters) -> dict:
+    """reply_to + quote + quote_entities для вызовов collibri-tg."""
     if reply_parameters is None:
-        return None
+        return {}
     if isinstance(reply_parameters, dict):
-        return reply_parameters.get("message_id")
-    return getattr(reply_parameters, "message_id", None)
+        message_id = reply_parameters.get("message_id")
+        quote = reply_parameters.get("quote")
+        quote_entities = reply_parameters.get("quote_entities")
+    else:
+        message_id = getattr(reply_parameters, "message_id", None)
+        quote = getattr(reply_parameters, "quote", None)
+        quote_entities = getattr(reply_parameters, "quote_entities", None)
+
+    kwargs = {"reply_to": message_id}
+    # Транспорт кладёт quote в reply_parameters только при наличии reply_to.
+    if message_id is not None:
+        if quote:
+            kwargs["quote"] = quote
+        if quote_entities:
+            kwargs["quote_entities"] = _entities_to_dicts(quote_entities)
+    return kwargs
+
+
+def _entities_to_dicts(entities) -> list[dict]:
+    """PTB-сущности Telegram → JSON-словари для транспорта."""
+    result = []
+    for entity in entities or []:
+        data = entity.to_dict() if hasattr(entity, "to_dict") else dict(entity)
+        data = dict(data)
+        if "type" in data and not isinstance(data["type"], str):
+            data["type"] = getattr(data["type"], "value", str(data["type"]))
+        result.append(data)
+    return result
 
 
 class TelegramSender:
@@ -1014,6 +1080,7 @@ class TelegramSender:
     async def send_message(self, chat_id, text, *, message_thread_id=None,
                            parse_mode="HTML", disable_web_page_preview=True,
                            reply_parameters=None, **kwargs):
+        reply = _reply_kwargs(reply_parameters)
         try:
             result = await asyncio.to_thread(
                 self._client().send,
@@ -1021,9 +1088,9 @@ class TelegramSender:
                 text or "",
                 sender=self.name,
                 thread_id=message_thread_id,
-                reply_to=_reply_id(reply_parameters),
                 parse_mode=parse_mode,
                 disable_preview=disable_web_page_preview,
+                **reply,
             )
         except TransportError as e:
             # Транспорт может не знать бота repeater_1/repeater_2 (в панели
@@ -1037,14 +1104,15 @@ class TelegramSender:
                 text or "",
                 sender="main",
                 thread_id=message_thread_id,
-                reply_to=_reply_id(reply_parameters),
                 parse_mode=parse_mode,
                 disable_preview=disable_web_page_preview,
+                **reply,
             )
         return SentTgMessage(result.get("message_id"), text)
 
     def send_media_sync(self, chat_id, file_path, *, kind="document", caption=None,
                         message_thread_id=None, reply_parameters=None):
+        reply = _reply_kwargs(reply_parameters)
         try:
             return self._client().send_media(
                 chat_id,
@@ -1053,7 +1121,7 @@ class TelegramSender:
                 caption=caption,
                 sender=self.name,
                 thread_id=message_thread_id,
-                reply_to=_reply_id(reply_parameters),
+                **reply,
             )
         except TransportError as e:
             # Транспорт может не знать бота repeater_1/repeater_2 (в панели
@@ -1067,11 +1135,37 @@ class TelegramSender:
                     caption=caption,
                     sender="main",
                     thread_id=message_thread_id,
-                    reply_to=_reply_id(reply_parameters),
+                    **reply,
                 )
             raise
 
+    def send_media_group_sync(self, chat_id, items, *, message_thread_id=None,
+                              reply_parameters=None):
+        reply = _reply_kwargs(reply_parameters)
+        try:
+            result = self._client().send_media_group(
+                chat_id,
+                items,
+                sender=self.name,
+                thread_id=message_thread_id,
+                **reply,
+            )
+        except TransportError as e:
+            if self.name != "main" and ("неизвестный бот" in str(e).lower()):
+                print(f'[bridge] {self.name} нет в collibri-tg: {e}; шлю через main')
+                result = self._client().send_media_group(
+                    chat_id,
+                    items,
+                    sender="main",
+                    thread_id=message_thread_id,
+                    **reply,
+                )
+            else:
+                raise
+        return result.get("message_ids") or []
+
     async def get_chat(self, chat_id):
+        # Совместимость со старым кодом: отправитель — главный бот.
         data = await asyncio.to_thread(self._client().get_chat, int(chat_id))
         return SimpleNamespace(
             id=data.get("id", chat_id),
@@ -1163,20 +1257,52 @@ class Telegram:
             return TelegramSender("repeater_2"), replace
 
     async def edit_telegram_message(self, message_link: DataTypes.MessageLink, text: str) -> None:
-        """Правка сообщения в Telegram.
+        """Правит текст (или подпись) сообщения в Telegram через collibri-tg."""
+        chat_link = message_link.chat_link
+        client = TransportBridge.get().tg
 
-        Транспорт collibri-tg пока не умеет editMessageText, поэтому правка
-        не выполняется — в лог пишется предупреждение, локальная запись текста
-        не обновляется, чтобы не разойтись с реальным сообщением.
-        """
-        print(
-            f'[bridge] правка сообщения в Telegram не поддерживается транспортом '
-            f'(chat={message_link.chat_link.telegram_chat_id}, '
-            f'message={message_link.telegram_message_id})'
+        sender = 'main'
+        if message_link.repeater_id:
+            for name, bot_id in TransportBridge.get().bot_ids.items():
+                if bot_id == message_link.repeater_id:
+                    sender = name
+                    break
+
+        try:
+            await asyncio.to_thread(
+                client.edit,
+                chat_link.telegram_chat_id,
+                message_link.telegram_message_id,
+                text=text,
+                sender=sender,
+            )
+            self.cog.db.set_message_text(message_link.id, text)
+        except Exception as e:
+            if 'not modified' in str(e).lower():
+                return
+            print(f'edit_telegram_message (текст) не удалось: {e}')
+            await self._edit_telegram_caption(message_link, text, sender)
+
+    async def _edit_telegram_caption(self, message_link: DataTypes.MessageLink, text: str, sender: str = 'main') -> None:
+        """Подпись медиа правится отдельным полем caption."""
+        try:
+            await asyncio.to_thread(
+                TransportBridge.get().tg.edit,
+                message_link.chat_link.telegram_chat_id,
+                message_link.telegram_message_id,
+                caption=text,
+                sender=sender,
+            )
+            self.cog.db.set_message_text(message_link.id, text)
+        except Exception as e:
+            print(f'edit_telegram_message (подпись) не удалось: {e}')
+
+    async def create_forum_topic(self, chat_id: int, name: str, sender: str = 'main') -> int | None:
+        """Создаёт тему форума в Telegram и возвращает message_thread_id."""
+        result = await asyncio.to_thread(
+            TransportBridge.get().tg.forum_topic, int(chat_id), name, sender=sender
         )
-
-    async def _edit_telegram_caption(self, message_link: DataTypes.MessageLink, text: str, bot) -> None:
-        print('[bridge] правка подписи в Telegram не поддерживается транспортом')
+        return (result or {}).get("message_thread_id")
 
     def get_sender_bot(self, chat_link: DataTypes.ChatLink, user_id: int) -> TelegramSender:
         """Кем отправлять сообщение в чат: ретранслятором, если он есть в транспорте."""
@@ -1312,9 +1438,23 @@ class Telegram:
         return files
 
     async def get_username(self, user_id: int) -> str:
-        # getChatMember у транспорта нет, поэтому берём username из уже
-        # виденных сообщений (handle_update), иначе прежний запасной вариант.
-        return self._usernames.get(user_id) or 'username'
+        # Сначала кэш из входящих событий (handle_update), затем best-effort
+        # через getChatMember транспорта.
+        if self._usernames.get(user_id):
+            return self._usernames[user_id]
+
+        client = TransportBridge.get().tg
+        for chat in list(self.chats):
+            try:
+                member = await asyncio.to_thread(client.chat_member, chat.id, user_id)
+            except Exception:
+                continue
+            user = (member or {}).get("user") or {}
+            username = user.get("username")
+            if username:
+                self._usernames[user_id] = username
+                return username
+        return 'username'
 
     async def get_hat(self, author: discord.User) -> str:
         ozernik = self.cog.db.get_user_by_discord_id(author.id)
@@ -1327,12 +1467,52 @@ class Telegram:
 
         return f'<b><a href="https://t.me/addlist/hFRN5LR90SliN2Iy">{author.display_name}</a></b>:\n'
 
+    async def _check_bot_member(self, chat_id: int, name: str) -> tuple[bool, str]:
+        """Проверяет, что бот name есть в чате и (для main) админ/создатель."""
+        bot_id = TransportBridge.get().bot_ids.get(name)
+        if not bot_id:
+            return True, ''
+
+        try:
+            member = await asyncio.to_thread(
+                TransportBridge.get().tg.chat_member, chat_id, bot_id
+            )
+        except Exception as e:
+            return False, f"Бот {name} не найден в чате: {e}"
+
+        if name == 'main':
+            status = (member or {}).get('status')
+            if status not in ('administrator', 'creator'):
+                return False, "Главный бот должен быть администратором."
+
+        return True, ''
+
     async def check_bots_exist(self, chat_id: int, check_can_manage_topics: bool = True) -> tuple[bool, str]:
         try:
             await self.get_chat(chat_id)
-            return True, "Чат доступен. Проверить членство и права ботов транспорт пока не умеет."
         except Exception as e:
             return False, f"Чат недоступен: {e}"
+
+        try:
+            main_id = TransportBridge.get().bot_ids.get('main')
+            if main_id:
+                member = await asyncio.to_thread(
+                    TransportBridge.get().tg.chat_member, chat_id, main_id
+                )
+                status = (member or {}).get('status')
+                if status not in ('administrator', 'creator'):
+                    return False, "Главный бот должен быть администратором."
+                if check_can_manage_topics and not (member or {}).get('can_manage_topics'):
+                    return False, "У главного бота нет прав на управление темами (форумом)."
+        except Exception as e:
+            return False, f"Ошибка Telegram API: {e}"
+
+        for name in ('repeater_1', 'repeater_2'):
+            ok, mess = await self._check_bot_member(chat_id, name)
+            if not ok:
+                return False, mess
+
+        return True, "Все проверки пройдены успешно!"
 
     async def check_announce_linked_chat_bots_exist(self, announce_chat_id: int) -> tuple[bool, str]:
         try:
@@ -1341,8 +1521,22 @@ class Telegram:
             if not channel.linked_chat_id:
                 return False, f"Чат обсуждения отсутствует. Включите комментарии."
 
-            await self.get_chat(channel.linked_chat_id)
-            return True, "Чат обсуждения доступен. Проверить членство и права ботов транспорт пока не умеет."
+            linked_id = channel.linked_chat_id
+            main_id = TransportBridge.get().bot_ids.get('main')
+            if main_id:
+                member = await asyncio.to_thread(
+                    TransportBridge.get().tg.chat_member, linked_id, main_id
+                )
+                status = (member or {}).get('status')
+                if status not in ('administrator', 'creator'):
+                    return False, "Главный бот должен быть администратором в связанном чате обсуждений."
+
+            for name in ('repeater_1', 'repeater_2'):
+                ok, mess = await self._check_bot_member(linked_id, name)
+                if not ok:
+                    return False, mess
+
+            return True, "Все проверки пройдены успешно!"
         except Exception as e:
             return False, f"Ошибка Telegram API: {e}"
 
@@ -1528,13 +1722,29 @@ class Telegram:
             return SentTgMessage(result.get("message_id"), caption)
 
         async def send_album(batch: list[str]):
-            # Транспорт collibri-tg умеет отправлять медиа только по одному
-            # (/send_media без sendMediaGroup), поэтому альбом уходит
-            # отдельными сообщениями: много файлов не теряем.
-            sent = []
-            for file_path in batch:
-                sent.append(await send_one(file_path))
-            return sent
+            # Транспорт умеет sendMediaGroup: шлём альбом одним сообщением.
+            caption = take_caption()
+            current_reply_parameters = take_reply_parameters()
+            items = [
+                {
+                    "media": file_path,
+                    "kind": self.get_media_kind(file_path),
+                    "caption": caption if i == 0 else None,
+                    "parse_mode": parse_mode,
+                }
+                for i, file_path in enumerate(batch)
+            ]
+            message_ids = await asyncio.to_thread(
+                bot.send_media_group_sync,
+                chat_id,
+                items,
+                message_thread_id=message_thread_id,
+                reply_parameters=current_reply_parameters,
+            )
+            return [
+                SentTgMessage(message_id, caption if i == 0 else None)
+                for i, message_id in enumerate(message_ids)
+            ]
 
         try:
             current_batch: list[str] = []
@@ -1686,6 +1896,10 @@ class Telegram:
         return SimpleNamespace(
             message_id=target_message_id,
             allow_sending_without_reply=True,
+            quote=replied.text or replied.caption,
+            quote_entities=self.entities.get(
+                (replied.message_id, replied.chat.id, replied.message_thread_id)
+            ) or replied.entities or replied.caption_entities,
         )
 
     async def send_telegram_to_telegram(
@@ -2002,10 +2216,14 @@ class Telegram:
                 )
 
                 if tg_reply_id:
-                    # Транспорт умеет только reply_to, без цитаты (quote).
+                    # Для ответа из Discord текст в базе хранится в HTML-виде
+                    # (он же уходит в Telegram), поэтому цитату не ставим —
+                    # только обычный reply_to.
                     reply_parameters = SimpleNamespace(
                         message_id=tg_reply_id,
                         allow_sending_without_reply=True,
+                        quote=None,
+                        quote_entities=None,
                     )
 
             message_thread_id = chat_link.telegram_topic_id if chat_link.telegram_topic_id and chat_link.telegram_topic_id > 0 else None
@@ -2072,10 +2290,14 @@ class Telegram:
                 )
 
                 if tg_reply_id:
-                    # Транспорт умеет только reply_to, без цитаты (quote).
+                    # Для ответа из Discord текст в базе хранится в HTML-виде
+                    # (он же уходит в Telegram), поэтому цитату не ставим —
+                    # только обычный reply_to.
                     reply_parameters = SimpleNamespace(
                         message_id=tg_reply_id,
                         allow_sending_without_reply=True,
+                        quote=None,
+                        quote_entities=None,
                     )
 
             message_thread_id = chat_link.telegram_topic_id if chat_link.telegram_topic_id and chat_link.telegram_topic_id > 0 else None

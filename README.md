@@ -93,9 +93,11 @@ This bot is specifically designed for the Озёрники server and may not fu
 Мост в `modules/bridge/bridge.py` больше не держит Telegram-соединение сам.
 Под панелью Collibri он работает через два соседних модуля-транспорта:
 
-- `collibri-tg` — приём апдейтов Telegram (события `telegram.update` в шине)
-  и отправка текста/медиа (`/send`, `/send_media`, `/file`);
-- `collibri-ds` — отправка сообщений в Discord вебхуком (`/send_webhook`).
+- `collibri-tg` — приём апдейтов Telegram (события `telegram.update.<бот>` в шине)
+  и отправка текста/медиа (`/send`, `/send_media`, `/send_media_group`, `/edit`,
+  `/forum_topic`, `/file`, `/chat/<id>/member/<uid>`, `/user/<id>/photos`);
+- `collibri-ds` — отправка и правка сообщений в Discord вебхуком
+  (`/send_webhook`, `/edit`, `/delete`).
 
 Поэтому в `module.yaml` у Озерника прописаны `requires: [collibri-tg,
 collibri-ds]` (без них он не запустится), а Telegram-токены переехали в
@@ -103,18 +105,11 @@ collibri-ds]` (без них он не запустится), а Telegram-ток
 `TG_BOT_REPEATER_2`. Токен Discord для самого Озерника (`DISCORD_TOKEN_MAIN`)
 нужен по-прежнему — на нём работают команды, карма и РСН.
 
-Что транспорт пока не умеет, поэтому в мосте отключено или упрощено:
-
-- правка сообщений в Telegram (editMessageText/Caption) — не выполняется,
-  в лог пишется предупреждение;
-- создание тем форума (`/bridge_create_thread`) — команда отключается с
-  подсказкой создать тему вручную;
-- проверка членства и прав ботов (`getChatMember`) — проверяется только
-  доступность чата через `/chat/<id>`;
-- отправка альбома одним сообщением (sendMediaGroup) — файлы уходят
-  по одному через `/send_media`;
-- правка сообщения вебхука в Discord: `/edit` у `collibri-ds` умеет править
-  только сообщения бота, поэтому правки сообщений моста могут не проходить.
+Подключено через транспорт: цитаты `quote`/`quote_entities` в ответах, правка
+текста и подписи сообщений Telegram, создание тем форума
+(`/bridge_create_thread`), проверка членства и прав ботов (`getChatMember`),
+отправка альбома одним сообщением (`sendMediaGroup`) и правка сообщений
+вебхука в Discord.
 
 ## License
 

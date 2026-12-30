@@ -73,9 +73,11 @@ class TelegramClient(_BaseClient):
         reply_to: int | None = None,
         parse_mode: str | None = "HTML",
         disable_preview: bool = True,
+        quote: str | None = None,
+        quote_entities: list | None = None,
     ) -> dict:
         """Отправить текст. Возвращает {"ok": True, "message_id": ...}."""
-        return self._call("/send", "POST", {
+        body: dict[str, Any] = {
             "chat_id": chat_id,
             "text": text,
             "sender": sender,
@@ -83,7 +85,12 @@ class TelegramClient(_BaseClient):
             "reply_to": reply_to,
             "parse_mode": parse_mode,
             "disable_preview": disable_preview,
-        })
+        }
+        if quote is not None:
+            body["quote"] = quote
+        if quote_entities is not None:
+            body["quote_entities"] = quote_entities
+        return self._call("/send", "POST", body)
 
     def send_media(
         self,
@@ -95,9 +102,12 @@ class TelegramClient(_BaseClient):
         sender: str = "main",
         thread_id: int | None = None,
         reply_to: int | None = None,
+        quote: str | None = None,
+        quote_entities: list | None = None,
+        parse_mode: str | None = "HTML",
     ) -> dict:
         """Отправить фото/видео/документ (file_id, URL или локальный путь)."""
-        return self._call("/send_media", "POST", {
+        body: dict[str, Any] = {
             "chat_id": chat_id,
             "media": media,
             "kind": kind,
@@ -105,7 +115,87 @@ class TelegramClient(_BaseClient):
             "sender": sender,
             "thread_id": thread_id,
             "reply_to": reply_to,
+            "parse_mode": parse_mode,
+        }
+        if quote is not None:
+            body["quote"] = quote
+        if quote_entities is not None:
+            body["quote_entities"] = quote_entities
+        return self._call("/send_media", "POST", body)
+
+    def send_media_group(
+        self,
+        chat_id: int,
+        items: list[dict],
+        *,
+        sender: str = "main",
+        thread_id: int | None = None,
+        reply_to: int | None = None,
+        quote: str | None = None,
+        quote_entities: list | None = None,
+    ) -> dict:
+        """Отправить альбом: items = [{media, kind?, caption?}]."""
+        body: dict[str, Any] = {
+            "chat_id": chat_id,
+            "items": items,
+            "sender": sender,
+            "thread_id": thread_id,
+            "reply_to": reply_to,
+        }
+        if quote is not None:
+            body["quote"] = quote
+        if quote_entities is not None:
+            body["quote_entities"] = quote_entities
+        return self._call("/send_media_group", "POST", body)
+
+    def edit(
+        self,
+        chat_id: int,
+        message_id: int,
+        *,
+        text: str | None = None,
+        caption: str | None = None,
+        sender: str = "main",
+        parse_mode: str | None = "HTML",
+        disable_preview: bool = True,
+    ) -> dict:
+        """Править текст или подпись сообщения."""
+        body: dict[str, Any] = {
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "sender": sender,
+            "parse_mode": parse_mode,
+            "disable_preview": disable_preview,
+        }
+        if text is not None:
+            body["text"] = text
+        if caption is not None:
+            body["caption"] = caption
+        return self._call("/edit", "POST", body)
+
+    def forum_topic(self, chat_id: int, name: str, *, sender: str = "main") -> dict:
+        """Создать тему форума. Возвращает {"ok": True, "message_thread_id": ...}."""
+        return self._call("/forum_topic", "POST", {
+            "chat_id": chat_id,
+            "name": name,
+            "sender": sender,
         })
+
+    def chat_member(self, chat_id: int, user_id: int, *, sender: str = "main") -> dict:
+        """Участник чата: status и права (getChatMember)."""
+        return self._call(
+            f"/chat/{int(chat_id)}/member/{int(user_id)}?sender={sender}",
+        ).get("member") or {}
+
+    def user_photos(self, user_id: int, *, sender: str = "main",
+                    offset: int | None = None, limit: int | None = None) -> dict:
+        """Фотографии профиля Telegram-пользователя."""
+        query = f"?sender={sender}"
+        if offset is not None:
+            query += f"&offset={int(offset)}"
+        if limit is not None:
+            query += f"&limit={int(limit)}"
+        return self._call(f"/user/{int(user_id)}/photos{query}")
 
     def get_chat(self, chat_id: int) -> dict:
         return self._call(f"/chat/{int(chat_id)}").get("chat") or {}
@@ -201,6 +291,8 @@ class DiscordClient(_BaseClient):
         embeds: list[dict] | None = None,
         components: list[dict] | None = None,
         files: list | None = None,
+        webhook: bool | None = None,
+        webhook_id: int | None = None,
     ) -> dict:
         body: dict[str, Any] = {
             "channel_id": channel_id,
@@ -213,13 +305,23 @@ class DiscordClient(_BaseClient):
             body["components"] = components
         if files is not None:
             body["files"] = files
+        if webhook is not None:
+            body["webhook"] = webhook
+        if webhook_id is not None:
+            body["webhook_id"] = webhook_id
         return self._call("/edit", "POST", body)
 
-    def delete(self, channel_id: int, message_id: int) -> dict:
-        return self._call("/delete", "POST", {
+    def delete(self, channel_id: int, message_id: int, *,
+               webhook: bool | None = None, webhook_id: int | None = None) -> dict:
+        body: dict[str, Any] = {
             "channel_id": channel_id,
             "message_id": message_id,
-        })
+        }
+        if webhook is not None:
+            body["webhook"] = webhook
+        if webhook_id is not None:
+            body["webhook_id"] = webhook_id
+        return self._call("/delete", "POST", body)
 
     def fetch_message(self, channel_id: int, message_id: int) -> dict:
         """fetch_message: снимок сообщения (content, author, attachments...)."""
