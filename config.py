@@ -34,15 +34,9 @@ def create_env_if_missing():
     print("Initial setup. Enter tokens.")
 
     discord_token_main = input("Discord token: ")
-    telegram_token_main = input("Telegram main token: ")
-    telegram_token_repeater_1 = input("Telegram repeater 1 token: ")
-    telegram_token_repeater_2  = input("Telegram repeater 2 token: ")
 
     ENV_PATH.write_text(
-        f"DISCORD_TOKEN_MAIN={discord_token_main}\n"
-        f"TELEGRAM_TOKEN_MAIN={telegram_token_main}\n"
-        f"TELEGRAM_TOKEN_REPEATER_1={telegram_token_repeater_1}\n"
-        f"TELEGRAM_TOKEN_REPEATER_2={telegram_token_repeater_2}\n",
+        f"DISCORD_TOKEN_MAIN={discord_token_main}\n",
         encoding="utf-8"
     )
 
@@ -55,21 +49,12 @@ if load_dotenv is not None:
     load_dotenv(ENV_PATH)
 
 DISCORD_TOKEN_MAIN = os.getenv("DISCORD_TOKEN_MAIN")
-TELEGRAM_TOKEN_MAIN = os.getenv("TELEGRAM_TOKEN_MAIN")
-TELEGRAM_TOKEN_REPEATER_1 = os.getenv("TELEGRAM_TOKEN_REPEATER_1")
-TELEGRAM_TOKEN_REPEATER_2 = os.getenv("TELEGRAM_TOKEN_REPEATER_2")
 
 if not DISCORD_TOKEN_MAIN:
     raise RuntimeError("DISCORD_TOKEN_MAIN not found in .env")
 
-if not TELEGRAM_TOKEN_MAIN:
-    raise RuntimeError("TELEGRAM_TOKEN_MAIN not found in .env")
-
-if not TELEGRAM_TOKEN_REPEATER_1:
-    raise RuntimeError("TELEGRAM_TOKEN_REPEATER_1n ot found in .env")
-
-if not TELEGRAM_TOKEN_REPEATER_2:
-    raise RuntimeError("TELEGRAM_TOKEN_REPEATER_2 not found in .env")
+# Telegram-токены Озернику больше не нужны: мост работает через соседний
+# модуль collibri-tg (его env: TG_BOT_MAIN, TG_BOT_REPEATER_1, TG_BOT_REPEATER_2).
 
 CONFIG_TEMPLATE = {
     # Сервер, на котором регистрируются слэш-команды и работают модули.

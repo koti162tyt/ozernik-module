@@ -11,6 +11,13 @@
 name: "Ozernik"
 description: "Discord-бот Озёрники с мостом Discord ⇄ Telegram и системой кармы."
 
+# Мост работает через соседние модули-транспорты Collibri: они держат
+# Telegram- и Discord-соединения, а Озерник получает события и шлёт сообщения
+# через шину. Без них мост запускать нельзя.
+requires:
+  - collibri-tg
+  - collibri-ds
+
 # Хранилище бэкапов (collibri-storage) желательно, но не обязательно:
 # без него бэкапы остаются только в Discord и локальной папке backups/.
 recommends:
@@ -32,11 +39,11 @@ ci_requirements: requirements-ci.txt
 
 # Окружение модуля. Значения в ${...} подставляет раннер из своего окружения,
 # поэтому токены достаточно держать в env панели, а не в файлах репозитория.
+# Токены Telegram и Discord для моста теперь живут у соседних транспортов
+# (collibri-tg: TG_BOT_MAIN/TG_BOT_REPEATER_1/TG_BOT_REPEATER_2,
+# collibri-ds: DISCORD_TOKEN_MAIN) — Озернику Telegram-токены не нужны.
 env:
   DISCORD_TOKEN_MAIN: "${DISCORD_TOKEN_MAIN}"
-  TELEGRAM_TOKEN_MAIN: "${TELEGRAM_TOKEN_MAIN}"
-  TELEGRAM_TOKEN_REPEATER_1: "${TELEGRAM_TOKEN_REPEATER_1}"
-  TELEGRAM_TOKEN_REPEATER_2: "${TELEGRAM_TOKEN_REPEATER_2}"
   # Под панелью нет смысла открывать свой порт и пинговать себя: панель держит
   # порт и делает self-ping. Переопределяется на случай автономного запуска.
   OZERNIK_HEALTH_PORT: "off"

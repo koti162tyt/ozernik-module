@@ -88,6 +88,34 @@ This bot is specifically designed for the Озёрники server and may not fu
 Файлы `storage_client.py` и `storage_backup.py` — переиспользуемые: их можно
 скопировать в любой другой модуль Collibri (см. README `collibri-storage`).
 
+## Мост Discord ⇄ Telegram через соседние транспорты
+
+Мост в `modules/bridge/bridge.py` больше не держит Telegram-соединение сам.
+Под панелью Collibri он работает через два соседних модуля-транспорта:
+
+- `collibri-tg` — приём апдейтов Telegram (события `telegram.update` в шине)
+  и отправка текста/медиа (`/send`, `/send_media`, `/file`);
+- `collibri-ds` — отправка сообщений в Discord вебхуком (`/send_webhook`).
+
+Поэтому в `module.yaml` у Озерника прописаны `requires: [collibri-tg,
+collibri-ds]` (без них он не запустится), а Telegram-токены переехали в
+окружение `collibri-tg`: `TG_BOT_MAIN`, `TG_BOT_REPEATER_1`,
+`TG_BOT_REPEATER_2`. Токен Discord для самого Озерника (`DISCORD_TOKEN_MAIN`)
+нужен по-прежнему — на нём работают команды, карма и РСН.
+
+Что транспорт пока не умеет, поэтому в мосте отключено или упрощено:
+
+- правка сообщений в Telegram (editMessageText/Caption) — не выполняется,
+  в лог пишется предупреждение;
+- создание тем форума (`/bridge_create_thread`) — команда отключается с
+  подсказкой создать тему вручную;
+- проверка членства и прав ботов (`getChatMember`) — проверяется только
+  доступность чата через `/chat/<id>`;
+- отправка альбома одним сообщением (sendMediaGroup) — файлы уходят
+  по одному через `/send_media`;
+- правка сообщения вебхука в Discord: `/edit` у `collibri-ds` умеет править
+  только сообщения бота, поэтому правки сообщений моста могут не проходить.
+
 ## License
 
 This project is licensed under the GPL-3.0 License.

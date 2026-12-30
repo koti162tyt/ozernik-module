@@ -19,11 +19,10 @@ modules:
 
     # Окружение модуля. Значения берутся из env самой панели — токены не нужно
     # дублировать в файлах репозитория.
+    # Токены Telegram живут у соседнего транспорта collibri-tg (TG_BOT_MAIN,
+    # TG_BOT_REPEATER_1, TG_BOT_REPEATER_2), Озернику они больше не нужны.
     env:
       DISCORD_TOKEN_MAIN: "${DISCORD_TOKEN_MAIN}"
-      TELEGRAM_TOKEN_MAIN: "${TELEGRAM_TOKEN_MAIN}"
-      TELEGRAM_TOKEN_REPEATER_1: "${TELEGRAM_TOKEN_REPEATER_1}"
-      TELEGRAM_TOKEN_REPEATER_2: "${TELEGRAM_TOKEN_REPEATER_2}"
 
       # Под панелью порт занят ею: свой health-сервер не нужен, self-ping
       # тоже делает панель (conf.yaml → server.self_ping_seconds).
