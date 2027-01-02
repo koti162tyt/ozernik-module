@@ -1,9 +1,12 @@
 """
-Старый мост Discord ⇄ Telegram (bridge_main.py + cogs/) — включён временно, пока пишется новый.
+Старый мост Discord ⇄ Telegram (bridge_main.py + cogs/) — архив, отключён.
 
-Проверяется только то, что ломалось при выключении 2026-09-01: настройки (config_loader удалён),
-запуск, context._bot вместо context.bot, и то, что новый мост выключен (иначе боты конфликтуют).
-Сама пересылка сообщений тестами не покрыта — её проверять на тестовом сервере.
+Активный мост — modules/bridge/bridge.py (через транспорты Collibri). Старый
+мост оставлен в репозитории только как история: его setup() сразу выходит,
+чтобы два моста не писали в одни и те же чаты.
+
+Тесты ниже по-прежнему проверяют код старого моста (cogs/), а здесь —
+что его setup() действительно не запускает ког.
 """
 
 import ast
@@ -74,18 +77,18 @@ async def test_setup_skips_without_settings(old_config, capsys):
     await bridge_main.setup(bot)
 
     bot.add_cog.assert_not_awaited()
-    assert "[Старый мост] Не запущен: не заданы BR_DISCORD_CHANNEL_ID" in capsys.readouterr().out
+    assert "[Старый мост] Отключён" in capsys.readouterr().out
 
 
-async def test_setup_starts_with_settings(old_config, monkeypatch):
+async def test_setup_does_not_start_with_settings(old_config, capsys):
+    """Даже с полными настройками старый setup() не запускается: он выключен."""
     old_config(**FULL)
-    started = []
-    monkeypatch.setattr(bridge_main, "BridgeMain", lambda bot: started.append(bot) or "cog")
     bot = AsyncMock()
 
     await bridge_main.setup(bot)
 
-    bot.add_cog.assert_awaited_once_with("cog")
+    bot.add_cog.assert_not_awaited()
+    assert "[Старый мост] Отключён" in capsys.readouterr().out
 
 
 def test_no_private_context_bot():
@@ -102,14 +105,15 @@ def test_discord_part_registers():
     assert "add_cog" in ast.unparse(setup)
 
 
-def test_only_old_bridge_in_folder():
+def test_bridge_folder_has_active_and_archived_bridge():
     """
-    Новый мост (bridge.py) убран по просьбе Berej 2026-10-24: выключенный, он всё равно
-    висел в списке модулей. Его код — в истории git (29e7c3d:modules/bridge/bridge.py).
+    В папке bridge живут два моста: активный bridge.py и отключённый архив
+    bridge_main.py. Оба должны быть на месте: новый — это рабочий мост,
+    старый — история, которую нельзя запускать.
     """
     extensions = sorted(p.stem for p in BRIDGE_DIR.glob("*.py") if not p.name.startswith("_"))
 
-    assert extensions == ["bridge_main"]
+    assert extensions == ["bridge", "bridge_main"]
 
 
 # ---------- ДУБЛИ И ОСТАНОВКА (кейс 2026-10-24) -----------

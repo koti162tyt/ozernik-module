@@ -37,12 +37,14 @@ def power_message(content, role_ids):
                            channel=SimpleNamespace(send=AsyncMock()))
 
 
-@pytest.mark.parametrize(("content", "code"), [(".bot_shutdown", 64), (".BOT_RESTART", 0)])
-async def test_shutdown_and_restart_exit_codes(content, code):
+@pytest.mark.parametrize(("content", "code"), [(".bot_shutdown", 64), (".BOT_RESTART", 75)])
+async def test_shutdown_and_restart_exit_codes(content, code, monkeypatch):
     """
     Под systemd (Restart=always) любой выход — перезапуск. Выключение выходит с кодом 64 —
-    в юните RestartPreventExitStatus=64, и systemd его не поднимает; перезапуск — с кодом 0.
+    в юните RestartPreventExitStatus=64, и systemd его не поднимает; перезапуск — с кодом 75
+    (EX_TEMPFAIL), чтобы и systemd, и панель-раннер его подняли.
     """
+    monkeypatch.delenv("OZERNIK_STANDALONE", raising=False)
     bot = SimpleNamespace(close=AsyncMock())
     cog = panel.Panel(bot)
     message = power_message(content, [panel.ALLOWED_ROLES[0]])
@@ -50,7 +52,22 @@ async def test_shutdown_and_restart_exit_codes(content, code):
     await cog.on_message(message)
 
     bot.close.assert_awaited_once()
-    assert bot.exit_code == code == (panel.SHUTDOWN_EXIT_CODE if "shutdown" in content else 0)
+    assert bot.exit_code == code == (
+        panel.SHUTDOWN_EXIT_CODE if "shutdown" in content else panel.EXIT_RESTART
+    )
+
+
+@pytest.mark.parametrize(("content", "code"), [(".bot_shutdown", 0), (".BOT_RESTART", 75)])
+async def test_shutdown_and_restart_exit_codes_under_panel(content, code, monkeypatch):
+    """Под панелью-раннером выключение — 0 (не воскрешать), перезапуск — 75."""
+    monkeypatch.setenv("OZERNIK_STANDALONE", "0")
+    bot = SimpleNamespace(close=AsyncMock())
+    cog = panel.Panel(bot)
+    message = power_message(content, [panel.ALLOWED_ROLES[0]])
+
+    await cog.on_message(message)
+
+    assert bot.exit_code == code
 
 
 async def test_power_commands_need_role():
