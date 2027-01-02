@@ -111,6 +111,25 @@ collibri-ds]` (без них он не запустится), а Telegram-ток
 отправка альбома одним сообщением (`sendMediaGroup`) и правка сообщений
 вебхука в Discord.
 
+## История
+
+Краткие записи о законченных доработках (что сделано, как проверить, ограничения).
+
+- **Тесты: старый мост и коды выхода** (`00f00ae`). Ожидания приведены к текущему
+  поведению: `bridge_main.setup()` отключён, перезапуск — код 75, выключение — 64
+  без панели и 0 под панелью. Проверка: `python -m pytest tests/test_old_bridge.py tests/test_panel.py -q`.
+  Ограничение: сами тесты старого моста (cogs/) остались, он только архив.
+- **Мост через транспорты: новые возможности** (`da5549a`). Подключены
+  `quote`/`quote_entities`, `edit`, `forum_topic`, `chat_member`,
+  `send_media_group` и правка вебхуков (`webhook=True`). Проверка: `python -m pytest tests -q`.
+  Ограничение: аватар Telegram и цитата для ответов из Discord не подключаются
+  (вебхук ждёт URL; текст в базе в HTML-виде).
+- **Мост: приём Telegram через collibri-tg** (`8cf4178`). PTB-приложения убраны,
+  входящие из шины `telegram.update.main`, отправка через `collibri-tg` и
+  `collibri-ds`, в `module.yaml` — `requires`. Проверка: `python -m pytest tests -q`.
+  Ограничение: Telegram-токены теперь живут у `collibri-tg`; значения в репозиторий
+  не пишутся, только имена переменных.
+
 ## License
 
 This project is licensed under the GPL-3.0 License.
